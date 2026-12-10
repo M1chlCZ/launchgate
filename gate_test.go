@@ -529,6 +529,76 @@ func TestIssueCommandMaxUsesFlag(t *testing.T) {
 	}
 }
 
+func TestAccessWritesAuditEntries(t *testing.T) {
+	t.Parallel()
+	g, dir, _ := fixture(t)
+	invite, token, err := issueInvitationWithLimit(dir, "audited", time.Hour, 1, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w := accessRequest(g, "launchgate-test/1.0", token); w.Code != 204 {
+		t.Fatalf("admission: %d %s", w.Code, w.Body.String())
+	}
+	if w := accessRequest(g, "launchgate-test/1.0", token); w.Code != 403 {
+		t.Fatalf("exhausted admission: %d %s", w.Code, w.Body.String())
+	}
+	if w := accessRequest(g, "launchgate-test/1.0", "not-a-real-token"); w.Code != 403 {
+		t.Fatalf("invalid token: %d %s", w.Code, w.Body.String())
+	}
+	info, err := os.Stat(filepath.Join(dir, auditFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mode := info.Mode().Perm(); mode != auditFileMode {
+		t.Fatalf("mode = %o", mode)
+	}
+	entries, err := readAudit(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 3 {
+		t.Fatalf("entries = %+v", entries)
+	}
+	admit, exhausted, invalid := entries[0], entries[1], entries[2]
+	if admit.Result != resultAdmit || admit.Reason != auditReasonOK || admit.Invitation != invite.ID ||
+		admit.IP != "203.0.113.9" || admit.UserAgent != "launchgate-test/1.0" || admit.Time.IsZero() {
+		t.Fatalf("admit entry = %+v", admit)
+	}
+	if exhausted.Result != resultRefuse || exhausted.Reason != auditReasonExhausted ||
+		exhausted.Invitation != invite.ID || exhausted.IP != "203.0.113.9" {
+		t.Fatalf("exhausted entry = %+v", exhausted)
+	}
+	if invalid.Result != resultRefuse || invalid.Reason != auditReasonInvalidInvitation ||
+		invalid.Invitation != "" || invalid.UserAgent != "launchgate-test/1.0" {
+		t.Fatalf("invalid entry = %+v", invalid)
+	}
+	if admit.Time.After(exhausted.Time) || exhausted.Time.After(invalid.Time) {
+		t.Fatalf("entries out of order: %+v", entries)
+	}
+}
+
+func TestAccessWithoutExchangeWritesNoAuditEntry(t *testing.T) {
+	t.Parallel()
+	g, dir, hits := fixture(t)
+	_, token, err := issueInvitation(dir, "audited", time.Hour, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cookie := unlock(t, g, token)
+	request(g, "GET", "/api/v1/catalog", "", cookie)
+	request(g, "GET", "/", "", nil)
+	if hits.Load() != 1 {
+		t.Fatalf("upstream requests: %d", hits.Load())
+	}
+	entries, err := readAudit(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Result != resultAdmit {
+		t.Fatalf("entries = %+v", entries)
+	}
+}
+
 func TestReplacementInvitationIsExchangedBeforeEntering(t *testing.T) {
 	t.Parallel()
 	g, dir, hits := fixture(t)

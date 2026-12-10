@@ -48,7 +48,7 @@ func main() {
 func run(args []string, out io.Writer) error {
 	cfg := loadConfig()
 	if len(args) == 0 {
-		return errors.New("command required: serve, healthcheck, init, issue, revoke, list, mode")
+		return errors.New("command required: serve, healthcheck, init, issue, revoke, list, mode, audit")
 	}
 	switch args[0] {
 	case "init":
@@ -65,6 +65,8 @@ func run(args []string, out io.Writer) error {
 		return revokeInvitation(cfg.StateDir, args[1])
 	case "list":
 		return listCommand(cfg.StateDir, out)
+	case "audit":
+		return auditCommand(cfg.StateDir, args[1:], out)
 	case "issue":
 		return issueCommand(cfg, args[1:], out)
 	case "healthcheck":

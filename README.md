@@ -63,6 +63,7 @@ Run these commands from the repository root. The gate listens on port 8090.
 | `issue -label NAME [-ttl 168h] [-max-uses N] [-totp]` | Create an invitation and print the URL. |
 | `revoke INVITATION_ID` | Delete one invitation. |
 | `list` | Show the mode and all active invitations. |
+| `audit [-limit N] [-result admit\|refuse] [-since RFC3339]` | Print the audit log as JSON lines. |
 | `healthcheck` | Probe the local health endpoint. |
 
 ## Configuration
@@ -74,7 +75,7 @@ Only `LAUNCH_ORIGIN` is mandatory. The gate validates the origin before it start
 | `LAUNCH_ORIGIN` | none | The canonical origin, for example `https://shop.example`. HTTPS is mandatory, except for loopback addresses. |
 | `LAUNCH_FRONTEND` | `http://frontend:3000` | The frontend upstream. |
 | `LAUNCH_BACKEND` | `http://backend:8080` | The backend upstream. Paths below `/api` and `/media` use this upstream. |
-| `LAUNCH_STATE_DIR` | `/data/launch` | The directory for the invitation store. |
+| `LAUNCH_STATE_DIR` | `/data/launch` | The directory for the invitation store and the audit log. |
 | `LAUNCH_TRUSTED_PROXY` | empty | One proxy address in CIDR form. Only this peer can set `X-Real-IP`. Empty means that the gate ignores the header. |
 | `LAUNCH_BYPASS_ROUTES` | empty | Exact POST paths that bypass the gate, for example a payment webhook. |
 | `LAUNCH_PAGE_DIR` | empty | A directory with your own page files. Empty uses the built-in page. |
@@ -92,9 +93,9 @@ Only `LAUNCH_ORIGIN` is mandatory. The gate validates the origin before it start
 ## Counters and use limits
 
 The gate counts every successful invitation exchange and records the last-used
-time. The counters live in the invitation store next to the invitation record.
-The invitation token does not carry them. The `list` command shows the count,
-the limit, and the last use:
+time in the invitation store, next to the invitation record. The token does not
+carry these counters. The `list` command shows the count, the limit and the
+last use:
 
 ```sh
 LAUNCH_STATE_DIR=$PWD/state go run . list
@@ -176,6 +177,51 @@ gate sends nothing.
 webhook only when the receiving endpoint is trusted and its retention policy is
 appropriate.
 
+The gate also writes every decision to the local audit log, whether or not the
+webhook is configured. See [Audit log](#audit-log).
+
+## Audit log
+
+The gate appends one line per invitation exchange decision to `events.jsonl` in
+`LAUNCH_STATE_DIR`. The file is created with mode `0600`, and the gate resets
+the mode to `0600` on every append. The log is append-only: the gate never
+truncates, rewrites or rotates it. Archive or delete the file yourself when it
+grows too large.
+
+```json
+{"time":"2026-11-03T09:15:00Z","result":"admit","reason":"ok","invitation":"4a1c8d2f...","ip":"203.0.113.9","userAgent":"Mozilla/5.0 ..."}
+```
+
+| Field | Value |
+| --- | --- |
+| `time` | The decision time in RFC 3339. |
+| `result` | `admit` or `refuse`. |
+| `reason` | `ok`, `invalid-invitation`, `exhausted` or `code-rejected`. |
+| `invitation` | The invitation ID. It is empty when no invitation matched. |
+| `ip` | The client IP, resolved through `LAUNCH_TRUSTED_PROXY`. |
+| `userAgent` | The user agent, cut to 512 bytes. |
+
+Entries come from the same branches that send the access webhook: a successful
+exchange, a rejected verification code, and an invalid or exhausted invitation.
+The gate appends them after the invitation store lock is released. A write
+failure is logged and never changes the HTTP response.
+
+Read the log with the `audit` command:
+
+```sh
+LAUNCH_STATE_DIR=$PWD/state go run . audit
+LAUNCH_STATE_DIR=$PWD/state go run . audit -result refuse -limit 20
+LAUNCH_STATE_DIR=$PWD/state go run . audit -since 2026-11-03T09:00:00Z
+```
+
+The command prints one JSON object per line, oldest first. `-result` keeps one
+result, `-since` keeps the entries at or after an RFC 3339 time, and `-limit N`
+prints at most the N most recent matching entries. The default `0` prints every
+matching entry. A missing log prints nothing.
+
+**Privacy:** `ip` and `userAgent` are personal data. Keep the state directory
+owner-only and set a retention policy that fits your rules.
+
 ## Custom page
 
 The gate serves a built-in maintenance page by default. To use your own page, set `LAUNCH_PAGE_DIR` to a directory. The directory can contain these files:
@@ -210,6 +256,8 @@ Private paths keep the header in every mode. The list is `/account`, `/admin`, `
   `Retry-After` header. The limits live in memory and reset on restart.
 - The access webhook is opt-in. The gate sends the client IP and the user agent
   only to the configured endpoint, and only for invitation exchanges.
+- The audit log is owner-only (`0600`) and append-only. It records the client IP
+  and the user agent of invitation exchanges.
 
 ## Docker
 

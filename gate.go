@@ -460,7 +460,8 @@ func (g *gateway) access(w http.ResponseWriter, r *http.Request, s invitationSto
 				MaxAge:   max(1, int(expiry.Sub(now).Seconds())),
 			},
 		)
-		g.notifyWebhook(webhookResultAdmit, i.ID, now, r)
+		g.notifyWebhook(resultAdmit, i.ID, now, r)
+		g.recordAudit(resultAdmit, auditReasonOK, i.ID, now, r)
 		w.WriteHeader(http.StatusNoContent)
 	case admissionCodeMissing:
 		http.Error(w, "Verification code required", http.StatusUnauthorized)
@@ -470,7 +471,8 @@ func (g *gateway) access(w http.ResponseWriter, r *http.Request, s invitationSto
 	case admissionCodeRejected:
 		g.clientFailures.fail(ip)
 		g.invitationFailures.fail(i.ID)
-		g.notifyWebhook(webhookResultRefuse, i.ID, now, r)
+		g.notifyWebhook(resultRefuse, i.ID, now, r)
+		g.recordAudit(resultRefuse, auditReasonCodeRejected, i.ID, now, r)
 		if retryAfter, blocked := g.invitationFailures.locked(i.ID); blocked {
 			g.rateLimited(w, retryAfter)
 			return
@@ -481,11 +483,14 @@ func (g *gateway) access(w http.ResponseWriter, r *http.Request, s invitationSto
 		}
 		http.Error(w, "Invalid verification code", http.StatusUnauthorized)
 	default:
+		reason := auditReasonInvalidInvitation
 		if result == admissionExhausted {
 			log.Printf("launchgate: invitation %s refused: maximum uses reached", i.ID)
+			reason = auditReasonExhausted
 		}
 		g.clientFailures.fail(ip)
-		g.notifyWebhook(webhookResultRefuse, i.ID, now, r)
+		g.notifyWebhook(resultRefuse, i.ID, now, r)
+		g.recordAudit(resultRefuse, reason, i.ID, now, r)
 		if retryAfter, blocked := g.clientFailures.locked(ip); blocked {
 			g.rateLimited(w, retryAfter)
 			return

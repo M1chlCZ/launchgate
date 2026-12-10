@@ -5,6 +5,21 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Local audit log. The gate appends one JSON line per invitation exchange
+  decision to `events.jsonl` in `LAUNCH_STATE_DIR`, created with mode `0600`.
+  The fields are `time`, `result` (`admit` or `refuse`), `reason`,
+  `invitation`, `ip` and `userAgent`. The log is append-only and the gate never
+  rotates it.
+- `audit` command with the `-limit N`, `-result admit|refuse` and
+  `-since RFC3339` filters. It prints JSON lines, oldest first, and prints
+  nothing when the log does not exist.
+- Audit write failures are logged and never change the access response. Tests
+  cover the entries, the filters, the file permissions and an unwritable log.
+
 ## [0.3.0] - 2026-10-13
 
 ### Added

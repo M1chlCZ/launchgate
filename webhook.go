@@ -12,12 +12,11 @@ import (
 )
 
 const (
-	webhookQueueSize         = 64
-	webhookTimeout           = 3 * time.Second
-	webhookMaxUserAgentBytes = 512
-	webhookMaxResponseBytes  = 4 << 10
-	webhookResultAdmit       = "admit"
-	webhookResultRefuse      = "refuse"
+	webhookQueueSize        = 64
+	webhookTimeout          = 3 * time.Second
+	webhookMaxResponseBytes = 4 << 10
+	resultAdmit             = "admit"
+	resultRefuse            = "refuse"
 )
 
 type webhookEvent struct {
@@ -97,10 +96,7 @@ func (g *gateway) notifyWebhook(result, invitationID string, now time.Time, r *h
 	if g.webhook == nil {
 		return
 	}
-	userAgent := r.UserAgent()
-	if len(userAgent) > webhookMaxUserAgentBytes {
-		userAgent = userAgent[:webhookMaxUserAgentBytes]
-	}
+	userAgent := truncateUserAgent(r.UserAgent())
 	g.webhook.notify(webhookEvent{
 		InvitationID: invitationID,
 		Result:       result,
